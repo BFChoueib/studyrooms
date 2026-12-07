@@ -1,7 +1,9 @@
 name: studyrooms
 
-# Phase 1 only starts PostgreSQL. The backend and frontend services
-# are added in later phases (Dockerization happens in Phase 8).
+# Full stack: PostgreSQL + Spring Boot API/WebSocket + React (nginx).
+# Start with:  docker compose up --build -d
+# Frontend:    http://localhost:3000
+# API:         http://localhost:8083
 
 services:
   postgres:
@@ -9,13 +11,11 @@ services:
     container_name: studyrooms-postgres
     restart: unless-stopped
     environment:
-      # Values come from the .env file in this folder (never committed).
       POSTGRES_DB: ${POSTGRES_DB:-studyrooms}
       POSTGRES_USER: ${POSTGRES_USER:-studyrooms}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (copy .env.example)}
     ports:
-      # Host port 5432 is already used by another project on this machine,
-      # so StudyRooms uses 5433 on the host. Inside the container it is 5432.
+      # Host 5432 is used by another project on this machine; 5433 avoids the clash.
       - "${POSTGRES_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -25,6 +25,52 @@ services:
       timeout: 5s
       retries: 10
 
+  backend:
+    build:
+      context: ./backend
+    container_name: studyrooms-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Inside the compose network the database host is "postgres" on 5432.
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-studyrooms}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-studyrooms}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-86400000}
+      SERVER_PORT: 8080
+      UPLOAD_DIR: /app/uploads
+      FRONTEND_URL: http://localhost:${FRONTEND_PORT:-3000}
+    ports:
+      # Host 8080 is used by another project; expose the API on 8083.
+      - "${SERVER_PORT:-8083}:8080"
+    volumes:
+      # Shared files survive container rebuilds and restarts.
+      - uploads_data:/app/uploads
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8080/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Baked into the static bundle at build time.
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8083}
+        VITE_WS_URL: ${VITE_WS_URL:-http://localhost:8083}
+    container_name: studyrooms-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+
 volumes:
-  # Named volume: data survives `docker compose down` and container restarts.
   postgres_data:
+  uploads_data:

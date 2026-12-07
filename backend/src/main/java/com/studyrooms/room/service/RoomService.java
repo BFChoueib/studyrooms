@@ -43,7 +43,7 @@ public class RoomService {
                 .description(trimToNull(request.description()))
                 .createdBy(creator)
                 .build();
-        roomRepository.saveAndFlush(room);
+        room = roomRepository.saveAndFlush(room);
 
         roomMemberRepository.saveAndFlush(RoomMember.builder()
                 .room(room)
@@ -85,8 +85,8 @@ public class RoomService {
 
     @Transactional(readOnly = true)
     public RoomResponse getRoom(Long roomId, String username) {
-        User user = findUser(username);
         Room room = findRoom(roomId);
+        User user = findUser(username);
         long count = roomMemberRepository.countByRoom_Id(roomId);
         boolean joined = roomMemberRepository.existsByRoom_IdAndUser_Id(roomId, user.getId());
         return toResponse(room, count, joined);

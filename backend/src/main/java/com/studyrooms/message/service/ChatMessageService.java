@@ -71,7 +71,8 @@ public class ChatMessageService {
                 .type(MessageType.TEXT)
                 .build();
 
-        messageRepository.saveAndFlush(message);   // assigns id + createdAt
+        // saveAndFlush returns the managed entity with id + createdAt populated.
+        message = messageRepository.saveAndFlush(message);
 
         ChatMessageResponse dto = toDto(message);
         eventPublisher.publishEvent(new MessageCreatedEvent(dto));
@@ -118,7 +119,7 @@ public class ChatMessageService {
                 .fileContentType(stored.contentType())
                 .build();
 
-        messageRepository.saveAndFlush(message);
+        message = messageRepository.saveAndFlush(message);
 
         ChatMessageResponse dto = toDto(message);
         eventPublisher.publishEvent(new MessageCreatedEvent(dto));
