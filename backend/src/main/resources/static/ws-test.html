@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>StudyRooms - WebSocket test page</title>
+  <style>
+    :root { --bg:#0f172a; --panel:#1e293b; --line:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --danger:#f87171; }
+    * { box-sizing: border-box; }
+    body { margin:0; padding:24px; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+           background:var(--bg); color:var(--text); }
+    h1 { margin:0 0 4px; font-size:22px; }
+    .sub { color:var(--muted); font-size:13px; margin-bottom:18px; }
+    .grid { display:grid; grid-template-columns: 340px 1fr; gap:16px; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; }
+    h2 { font-size:13px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:0 0 10px; }
+    label { display:block; font-size:12px; color:var(--muted); margin:8px 0 4px; }
+    input { width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--line);
+            background:#0b1220; color:var(--text); font-size:14px; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+    button { cursor:pointer; border:1px solid var(--line); background:#0b1220; color:var(--text);
+             padding:8px 12px; border-radius:8px; font-size:13px; }
+    button:hover { border-color:var(--accent); color:var(--accent); }
+    button.primary { background:var(--accent); color:#06283a; border-color:var(--accent); font-weight:600; }
+    button.primary:hover { filter:brightness(1.1); color:#06283a; }
+    .muted { color:var(--muted); font-size:12px; }
+    #status { font-size:13px; margin-top:10px; }
+    #status.ok { color:#4ade80; }
+    #status.bad { color:var(--danger); }
+    #log { font-family: ui-monospace, Consolas, monospace; font-size:12px; color:var(--muted);
+           max-height:150px; overflow:auto; margin-top:10px; white-space:pre-wrap; }
+    #chat { height:420px; overflow-y:auto; padding:10px; border:1px solid var(--line);
+            border-radius:10px; background:#0b1220; display:flex; flex-direction:column; gap:10px; }
+    .msg { background:#111c30; border:1px solid #1f2f47; border-radius:10px; padding:8px 10px; }
+    .msg .meta { display:flex; justify-content:space-between; gap:10px; font-size:11px; color:var(--muted); }
+    .msg .who { color:var(--accent); font-weight:600; }
+    .msg p { margin:4px 0 0; font-size:14px; white-space:pre-wrap; word-break:break-word; }
+    .empty { color:var(--muted); font-size:13px; text-align:center; margin-top:24px; }
+    #rooms { display:flex; flex-direction:column; gap:6px; margin-top:8px; }
+    #rooms button { text-align:left; font-size:12px; }
+    hr { border:0; border-top:1px solid var(--line); margin:14px 0; }
+  </style>
+</head>
+<body>
+  <h1>StudyRooms · WebSocket test page</h1>
+  <div class="sub">
+    Phase 4: live messages only (not saved yet). Open this page in two browser windows,
+    register two users, join the same room, connect and chat.
+  </div>
+
+  <div class="grid">
+    <div>
+      <div class="panel">
+        <h2>1 · Account</h2>
+        <label for="username">Username</label>
+        <input id="username" value="sara" autocomplete="username">
+        <label for="email">Email (registration only)</label>
+        <input id="email" value="sara@example.com" autocomplete="email">
+        <label for="password">Password</label>
+        <input id="password" type="password" value="Password123!" autocomplete="current-password">
+        <div class="row">
+          <button id="btn-register">Register</button>
+          <button id="btn-login" class="primary">Login</button>
+        </div>
+        <div id="status">Not logged in</div>
+      </div>
+
+      <div class="panel" style="margin-top:16px;">
+        <h2>2 · Room</h2>
+        <label for="roomName">New room name</label>
+        <input id="roomName" value="Machine Learning demo">
+        <div class="row">
+          <button id="btn-create">Create room</button>
+          <button id="btn-list">List rooms</button>
+        </div>
+        <label for="roomId">Room id</label>
+        <input id="roomId" placeholder="e.g. 1">
+        <div class="row">
+          <button id="btn-join">Join room</button>
+          <button id="btn-connect" class="primary">Connect WebSocket</button>
+          <button id="btn-disconnect">Disconnect</button>
+        </div>
+        <div id="rooms"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>3 · Live chat (room topic)</h2>
+      <div id="chat"><div class="empty">Connect to a room to see messages.</div></div>
+      <div class="row">
+        <input id="message" placeholder="Write a message..." style="flex:1; min-width:180px;">
+        <button id="btn-send" class="primary">Send</button>
+      </div>
+      <div id="log"></div>
+      <hr>
+      <div class="muted">
+        Safety checks: CONNECT requires a valid JWT; SUBSCRIBE and SEND are refused unless you
+        joined the room. Try connecting with an invalid token or subscribing to a room you did
+        not join to see the rejection.
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1.6.1/dist/sockjs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@stomp/stompjs@7.0.0/bundles/stomp.umd.min.js"></script>
+  <script>
+    const apiBase = window.location.origin;   // page is served by the backend, same origin
+    let token = null;
+    let stompClient = null;
+    let connected = false;
+
+    const $ = (id) => document.getElementById(id);
+    const chat = $('chat');
+    const logBox = $('log');
+
+    function log(text, bad) {
+      logBox.textContent = `[${new Date().toLocaleTimeString()}] ${text}\n` + logBox.textContent;
+    }
+
+    function setStatus(text, ok) {
+      const el = $('status');
+      el.textContent = text;
+      el.className = ok ? 'ok' : 'bad';
+    }
+
+    async function api(path, options = {}) {
+      const res = await fetch(apiBase + path, {
+        ...options,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: 'Bearer ' + token } : {})
+        }
+      });
+      const raw = await res.text();
+      let body = null;
+      try { body = raw ? JSON.parse(raw) : null; } catch { body = raw; }
+      if (!res.ok) {
+        const msg = body && (body.message || body.error) ? (body.message || body.error) : ('HTTP ' + res.status);
+        throw new Error(msg);
+      }
+      return body;
+    }
+
+    async function register() {
+      try {
+        const body = await api('/api/auth/register', {
+          method: 'POST',
+          body: JSON.stringify({
+            username: $('username').value,
+            email: $('email').value,
+            password: $('password').value
+          })
+        });
+        token = body.token;
+        setStatus('Registered and logged in as ' + body.user.username, true);
+        log('Registered ' + body.user.username);
+      } catch (e) { setStatus('Register failed: ' + e.message, false); }
+    }
+
+    async function login() {
+      try {
+        const body = await api('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({
+            username: $('username').value,
+            password: $('password').value
+          })
+        });
+        token = body.token;
+        setStatus('Logged in as ' + body.user.username, true);
+        log('Logged in as ' + body.user.username);
+      } catch (e) { setStatus('Login failed: ' + e.message, false); }
+    }
+
+    async function createRoom() {
+      try {
+        const room = await api('/api/rooms', {
+          method: 'POST',
+          body: JSON.stringify({ name: $('roomName').value, description: 'Created from the WebSocket test page' })
+        });
+        $('roomId').value = room.id;
+        setStatus('Created room #' + room.id + ' (' + room.name + ')', true);
+        log('Created room #' + room.id);
+      } catch (e) { setStatus('Create room failed: ' + e.message, false); }
+    }
+
+    async function listRooms() {
+      try {
+        const rooms = await api('/api/rooms');
+        const box = $('rooms');
+        box.innerHTML = '';
+        if (!rooms.length) { box.textContent = 'No rooms yet. Create one above.'; return; }
+        rooms.forEach(room => {
+          const b = document.createElement('button');
+          b.textContent = `#${room.id} · ${room.name} · ${room.memberCount} member(s)` + (room.joined ? ' · joined' : '');
+          b.onclick = () => { $('roomId').value = room.id; log('Selected room #' + room.id); };
+          box.appendChild(b);
+        });
+      } catch (e) { setStatus('List rooms failed: ' + e.message, false); }
+    }
+
+    async function joinRoom() {
+      const roomId = $('roomId').value.trim();
+      if (!roomId) return setStatus('Enter a room id first', false);
+      try {
+        const room = await api(`/api/rooms/${roomId}/join`, { method: 'POST' });
+        setStatus('Joined room #' + room.id + ' (' + room.memberCount + ' members)', true);
+        log('Joined room #' + room.id);
+      } catch (e) { setStatus('Join failed: ' + e.message, false); }
+    }
+
+    function addMessage(msg) {
+      const empty = chat.querySelector('.empty');
+      if (empty) empty.remove();
+
+      const wrap = document.createElement('div');
+      wrap.className = 'msg';
+
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+
+      const who = document.createElement('span');
+      who.className = 'who';
+      who.textContent = msg.sender.username;
+
+      const time = document.createElement('span');
+      time.textContent = new Date(msg.createdAt).toLocaleTimeString();
+
+      const text = document.createElement('p');
+      text.textContent = msg.content;   // textContent, never innerHTML: prevents XSS
+
+      meta.append(who, time);
+      wrap.append(meta, text);
+      chat.appendChild(wrap);
+      chat.scrollTop = chat.scrollHeight;   // auto-scroll to the newest message
+      log('Received message from ' + msg.sender.username);
+    }
+
+    function connect() {
+      if (!token) return setStatus('Login first', false);
+      const roomId = $('roomId').value.trim();
+      if (!roomId) return setStatus('Enter a room id first', false);
+      if (stompClient) disconnect();
+
+      const client = new StompJs.Client({
+        // SockJS transports: websocket, xhr-streaming, xhr-polling (fallbacks)
+        webSocketFactory: () => new SockJS(apiBase + '/ws'),
+        // The JWT travels in the STOMP CONNECT frame (SockJS cannot send custom headers)
+        connectHeaders: { Authorization: 'Bearer ' + token },
+        reconnectDelay: 0,
+        debug: (msg) => console.debug('[stomp]', msg),
+        onConnect: () => {
+          connected = true;
+          setStatus('WebSocket connected, subscribed to room #' + roomId, true);
+          log('STOMP connected');
+          client.subscribe('/topic/rooms/' + roomId, (frame) => {
+            addMessage(JSON.parse(frame.body));
+          });
+        },
+        onStompError: (frame) => {
+          connected = false;
+          setStatus('STOMP error: ' + (frame.headers.message || frame.body), false);
+          log('STOMP ERROR: ' + (frame.headers.message || frame.body), true);
+        },
+        onWebSocketClose: () => {
+          connected = false;
+          log('WebSocket closed');
+        }
+      });
+
+      stompClient = client;
+      client.activate();
+    }
+
+    function disconnect() {
+      if (stompClient) {
+        stompClient.deactivate();
+        stompClient = null;
+        connected = false;
+        log('Disconnected');
+      }
+    }
+
+    function sendMessage() {
+      const input = $('message');
+      const text = input.value.trim();
+      if (!text) return;
+      if (!connected || !stompClient) return setStatus('Connect the WebSocket first', false);
+      const roomId = $('roomId').value.trim();
+      stompClient.publish({
+        destination: '/app/rooms/' + roomId + '/send',
+        body: JSON.stringify({ content: text })
+      });
+      input.value = '';
+      input.focus();
+    }
+
+    $('btn-register').onclick = register;
+    $('btn-login').onclick = login;
+    $('btn-create').onclick = createRoom;
+    $('btn-list').onclick = listRooms;
+    $('btn-join').onclick = joinRoom;
+    $('btn-connect').onclick = connect;
+    $('btn-disconnect').onclick = disconnect;
+    $('btn-send').onclick = sendMessage;
+    $('message').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendMessage(); });
+  </script>
+</body>
+</html>

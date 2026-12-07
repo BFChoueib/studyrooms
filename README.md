@@ -31,7 +31,7 @@ studyrooms/
 - [x] Phase 1 - Backend base + database schema
 - [x] Phase 2 - Authentication
 - [x] Phase 3 - Rooms REST API
-- [ ] Phase 4 - WebSocket live messaging
+- [x] Phase 4 - WebSocket live messaging
 - [ ] Phase 5 - Message history
 - [ ] Phase 6 - React frontend
 - [ ] Phase 7 - Presence, typing, files
@@ -93,6 +93,7 @@ and `flyway_schema_history`.
 ### 4. Verify
 
 - Health + DB check: http://localhost:8083/actuator/health
+- WebSocket demo page: http://localhost:8083/ws-test.html
 - List tables:
   ```powershell
   docker exec studyrooms-postgres psql -U studyrooms -d studyrooms -c "\dt"

@@ -61,6 +61,9 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/info", "/error").permitAll()
+                        // SockJS handshake + the standalone WebSocket test page.
+                        // The JWT is enforced on the STOMP CONNECT frame, not here.
+                        .requestMatchers("/ws/**", "/ws-native/**", "/ws-test.html").permitAll()
                         // Everything else requires a valid JWT.
                         .anyRequest().authenticated())
                 // Return JSON instead of HTML for 401/403.
