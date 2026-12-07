@@ -30,7 +30,7 @@ studyrooms/
 - [x] Phase 0 - Project skeleton
 - [x] Phase 1 - Backend base + database schema
 - [x] Phase 2 - Authentication
-- [ ] Phase 3 - Rooms REST API
+- [x] Phase 3 - Rooms REST API
 - [ ] Phase 4 - WebSocket live messaging
 - [ ] Phase 5 - Message history
 - [ ] Phase 6 - React frontend
