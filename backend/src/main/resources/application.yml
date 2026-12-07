@@ -54,6 +54,14 @@ management:
     health:
       show-details: always         # expose the DB check result (dev-friendly)
 
+# Application-specific settings (bound via @ConfigurationProperties / @Value)
+app:
+  jwt:
+    secret: ${JWT_SECRET}                 # never hardcoded; read from .env
+    expiration-ms: ${JWT_EXPIRATION_MS:86400000}   # default: 24 hours
+  cors:
+    allowed-origin: ${FRONTEND_URL:http://localhost:3000}
+
 logging:
   level:
     org.hibernate.SQL: info
