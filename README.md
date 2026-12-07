@@ -33,7 +33,7 @@ studyrooms/
 - [x] Phase 3 - Rooms REST API
 - [x] Phase 4 - WebSocket live messaging
 - [x] Phase 5 - Message history
-- [ ] Phase 6 - React frontend
+- [x] Phase 6 - React frontend
 - [ ] Phase 7 - Presence, typing, files
 - [ ] Phase 8 - Docker + tests + docs
 - [ ] Phase 9 - Bonus features
@@ -98,6 +98,21 @@ and `flyway_schema_history`.
   ```powershell
   docker exec studyrooms-postgres psql -U studyrooms -d studyrooms -c "\dt"
   ```
+
+### 5. Run the frontend
+
+Open a **new PowerShell terminal** in `D:\projects\chat_room\studyrooms\frontend`:
+
+```powershell
+npm install        # first time only
+npm run dev
+```
+
+Open **http://localhost:3000**. Vite reads `VITE_API_URL` and `VITE_WS_URL` from the
+root `.env` (configured with `envDir: '..'`).
+
+Register a user, create a room, and open it. Open a second browser window (or
+incognito) with a different user to see messages arrive live.
 
 ### Useful commands
 
