@@ -40,8 +40,8 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     private static final Logger log = LoggerFactory.getLogger(StompAuthChannelInterceptor.class);
 
     private static final String BEARER_PREFIX = "Bearer ";
-    private static final Pattern ROOM_SUBSCRIBE = Pattern.compile("^/topic/rooms/(\\d+)$");
-    private static final Pattern ROOM_SEND = Pattern.compile("^/app/rooms/(\\d+)/send$");
+    private static final Pattern ROOM_SUBSCRIBE = Pattern.compile("^/topic/rooms/(\\d+)(?:/(?:presence|typing))?$");
+    private static final Pattern ROOM_SEND = Pattern.compile("^/app/rooms/(\\d+)/(?:send|typing)$");
 
     private final JwtService jwtService;
     private final UserRepository userRepository;

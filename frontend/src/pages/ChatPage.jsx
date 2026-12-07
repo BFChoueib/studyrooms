@@ -18,11 +18,30 @@ function mergeMessages(current, incoming) {
   return [...byKey.values()].sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
 }
 
-function Message({ message, mine }) {
+function formatBytes(bytes) {
+  if (!bytes) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function typingLabel(names) {
+  if (names.length === 0) return '';
+  if (names.length === 1) return `${names[0]} is typing…`;
+  if (names.length === 2) return `${names[0]} and ${names[1]} are typing…`;
+  return `${names.length} people are typing…`;
+}
+
+function Message({ message, mine, onDownload, downloading }) {
   const time = new Date(message.createdAt).toLocaleTimeString([], {
     hour: '2-digit',
     minute: '2-digit'
   });
+
+  const isFile = message.type === 'FILE' && message.file;
+  const extension = isFile
+    ? (message.file.name.split('.').pop() || 'file').slice(0, 4).toUpperCase()
+    : '';
 
   return (
     <div className={`message ${mine ? 'message-mine' : ''}`}>
@@ -30,7 +49,31 @@ function Message({ message, mine }) {
         <span className="message-sender">{mine ? 'You' : message.sender.username}</span>
         <span>{time}</span>
       </div>
-      <div className="message-bubble">{message.content}</div>
+
+      {isFile ? (
+        <>
+          <div className="file-card">
+            <div className="file-icon" aria-hidden="true">{extension}</div>
+            <div className="file-details">
+              <span className="file-name" title={message.file.name}>{message.file.name}</span>
+              <span className="file-size">
+                {formatBytes(message.file.size)} · {message.file.contentType}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm file-download"
+              onClick={() => onDownload(message)}
+              disabled={downloading}
+            >
+              {downloading ? '…' : 'Download'}
+            </button>
+          </div>
+          {message.content && <div className="file-caption">{message.content}</div>}
+        </>
+      ) : (
+        <div className="message-bubble">{message.content}</div>
+      )}
     </div>
   );
 }
@@ -42,6 +85,8 @@ export default function ChatPage() {
 
   const [room, setRoom] = useState(null);
   const [messages, setMessages] = useState([]);
+  const [onlineUsers, setOnlineUsers] = useState([]);
+  const [typingUsers, setTypingUsers] = useState({});
   const [loadingRoom, setLoadingRoom] = useState(true);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [error, setError] = useState('');
@@ -53,9 +98,14 @@ export default function ChatPage() {
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [showJump, setShowJump] = useState(false);
   const [joining, setJoining] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [downloadingId, setDownloadingId] = useState(null);
 
   const clientRef = useRef(null);
   const scrollRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const typingTimeoutRef = useRef(null);
+  const lastTypingSentRef = useRef(0);
   const atBottomRef = useRef(true);
   const initialScrollRef = useRef(false);
 
@@ -74,6 +124,8 @@ export default function ChatPage() {
     setError('');
     setRoom(null);
     setMessages([]);
+    setOnlineUsers([]);
+    setTypingUsers({});
     setHasMore(false);
     setNextCursor(null);
     setShowJump(false);
@@ -135,6 +187,9 @@ export default function ChatPage() {
 
     let disposed = false;
     const base = WS_URL.replace(/\/$/, '');
+    const chatTopic = `/topic/rooms/${roomId}`;
+    const presenceTopic = `${chatTopic}/presence`;
+    const typingTopic = `${chatTopic}/typing`;
 
     const client = new Client({
       // SockJS falls back to HTTP streaming/polling if raw WebSockets are blocked.
@@ -149,7 +204,26 @@ export default function ChatPage() {
         setConnected(true);
         setSocketError('');
 
-        client.subscribe(`/topic/rooms/${roomId}`, (frame) => {
+        // Who is online. The server re-broadcasts on every join/leave.
+        client.subscribe(presenceTopic, (frame) => {
+          setOnlineUsers(JSON.parse(frame.body));
+        });
+
+        // "X is typing…" events. Ephemeral, nothing saved.
+        client.subscribe(typingTopic, (frame) => {
+          const event = JSON.parse(frame.body);
+          if (event.userId === user?.id) return;
+
+          setTypingUsers((prev) => {
+            const next = { ...prev };
+            if (event.typing) next[event.username] = Date.now();
+            else delete next[event.username];
+            return next;
+          });
+        });
+
+        // The main room stream: text and file messages.
+        client.subscribe(chatTopic, (frame) => {
           const incoming = JSON.parse(frame.body);
           const mine = incoming.sender?.username === user?.username;
 
@@ -167,7 +241,10 @@ export default function ChatPage() {
         setSocketError(frame.headers.message || frame.body || 'WebSocket error');
       },
       onWebSocketClose: () => {
-        if (!disposed) setConnected(false);
+        if (!disposed) {
+          setConnected(false);
+          setOnlineUsers([]);
+        }
       }
     });
 
@@ -176,12 +253,33 @@ export default function ChatPage() {
 
     return () => {
       disposed = true;
+      clearTimeout(typingTimeoutRef.current);
       clientRef.current = null;
       client.deactivate();
     };
-  }, [room?.joined, roomId, token, user?.username, scrollToBottom]);
+  }, [room?.joined, roomId, token, user?.id, user?.username, scrollToBottom]);
 
-  // 5) Cleanup the page title when leaving.
+  // 5) Expire stale typing flags if a "typing: false" event never arrives.
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setTypingUsers((prev) => {
+        const now = Date.now();
+        const next = {};
+        let changed = false;
+
+        for (const [name, timestamp] of Object.entries(prev)) {
+          if (now - timestamp < 4500) next[name] = timestamp;
+          else changed = true;
+        }
+
+        return changed ? next : prev;
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, []);
+
+  // 6) Cleanup the page title when leaving.
   useEffect(() => () => { document.title = 'StudyRooms'; }, []);
 
   function handleScroll() {
@@ -190,6 +288,45 @@ export default function ChatPage() {
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     atBottomRef.current = atBottom;
     if (atBottom) setShowJump(false);
+  }
+
+  function notifyTyping() {
+    if (!connected || !clientRef.current) return;
+
+    const now = Date.now();
+    if (now - lastTypingSentRef.current > 1500) {
+      lastTypingSentRef.current = now;
+      clientRef.current.publish({
+        destination: `/app/rooms/${roomId}/typing`,
+        body: JSON.stringify({ typing: true })
+      });
+    }
+
+    clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = setTimeout(() => {
+      if (clientRef.current?.connected) {
+        clientRef.current.publish({
+          destination: `/app/rooms/${roomId}/typing`,
+          body: JSON.stringify({ typing: false })
+        });
+      }
+    }, 2500);
+  }
+
+  function stopTyping() {
+    clearTimeout(typingTimeoutRef.current);
+    lastTypingSentRef.current = 0;
+    if (clientRef.current?.connected) {
+      clientRef.current.publish({
+        destination: `/app/rooms/${roomId}/typing`,
+        body: JSON.stringify({ typing: false })
+      });
+    }
+  }
+
+  function handleDraftChange(event) {
+    setDraft(event.target.value);
+    notifyTyping();
   }
 
   async function loadOlder() {
@@ -228,7 +365,58 @@ export default function ChatPage() {
       destination: `/app/rooms/${roomId}/send`,
       body: JSON.stringify({ content: text })
     });
+    stopTyping();
     setDraft('');
+  }
+
+  async function handleFileSelected(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';   // allow selecting the same file again later
+    if (!file) return;
+
+    const allowed = ['application/pdf', 'image/png', 'image/jpeg'];
+    if (!allowed.includes(file.type)) {
+      setError('Only PDF, PNG and JPG files are allowed.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('File must be 5 MB or smaller.');
+      return;
+    }
+
+    setUploading(true);
+    setError('');
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      await api.post(`/api/rooms/${roomId}/files`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Could not upload the file'));
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function downloadFile(message) {
+    setDownloadingId(message.id);
+    setError('');
+    try {
+      const response = await api.get(message.file.downloadUrl, { responseType: 'blob' });
+      const url = URL.createObjectURL(response.data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = message.file.name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Could not download the file'));
+    } finally {
+      setDownloadingId(null);
+    }
   }
 
   async function joinRoom() {
@@ -272,6 +460,9 @@ export default function ChatPage() {
     );
   }
 
+  const typingNames = Object.keys(typingUsers).filter((name) => name !== user.username);
+  const statusText = uploading ? 'Uploading file…' : typingLabel(typingNames);
+
   return (
     <div className="chat-page">
       <header className="chat-header">
@@ -287,7 +478,7 @@ export default function ChatPage() {
           {room.joined && (
             <span className={`connection ${connected ? 'connection-on' : ''}`}>
               <span className="dot" />
-              {connected ? 'Live' : 'Connecting…'}
+              {connected ? `Live · ${onlineUsers.length} online` : 'Connecting…'}
             </span>
           )}
           {room.joined && (
@@ -312,49 +503,103 @@ export default function ChatPage() {
           </button>
         </div>
       ) : (
-        <>
-          <div className="messages" ref={scrollRef} onScroll={handleScroll}>
-            {hasMore && (
-              <button className="load-older" onClick={loadOlder} disabled={loadingOlder}>
-                {loadingOlder ? 'Loading…' : 'Load older messages'}
+        <div className="chat-body">
+          <div className="chat-main">
+            <div className="messages" ref={scrollRef} onScroll={handleScroll}>
+              {hasMore && (
+                <button className="load-older" onClick={loadOlder} disabled={loadingOlder}>
+                  {loadingOlder ? 'Loading…' : 'Load older messages'}
+                </button>
+              )}
+
+              {loadingHistory ? (
+                <div className="chat-note">Loading history…</div>
+              ) : messages.length === 0 ? (
+                <div className="chat-note">No messages yet. Say hello 👋</div>
+              ) : (
+                messages.map((message) => (
+                  <Message
+                    key={message.id ?? `${message.createdAt}-${message.sender?.id}-${message.content}`}
+                    message={message}
+                    mine={message.sender.username === user.username}
+                    onDownload={downloadFile}
+                    downloading={downloadingId === message.id}
+                  />
+                ))
+              )}
+            </div>
+
+            {showJump && (
+              <button className="jump-button" onClick={() => scrollToBottom(true)}>
+                ↓ New messages
               </button>
             )}
 
-            {loadingHistory ? (
-              <div className="chat-note">Loading history…</div>
-            ) : messages.length === 0 ? (
-              <div className="chat-note">No messages yet. Say hello 👋</div>
-            ) : (
-              messages.map((message) => (
-                <Message
-                  key={message.id ?? `${message.createdAt}-${message.sender?.id}-${message.content}`}
-                  message={message}
-                  mine={message.sender.username === user.username}
-                />
-              ))
-            )}
+            <div className="chat-status" aria-live="polite">{statusText || '\u00A0'}</div>
+
+            <form className="composer" onSubmit={sendMessage}>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+                hidden
+                onChange={handleFileSelected}
+              />
+              <button
+                type="button"
+                className="attach-button"
+                title="Share a PDF, PNG or JPG (max 5 MB)"
+                aria-label="Attach a file"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={!connected || uploading}
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none"
+                     stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21.44 11.05 12.25 20.24a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                </svg>
+              </button>
+              <input
+                value={draft}
+                onChange={handleDraftChange}
+                placeholder={connected ? `Message #${room.name}` : 'Connecting to chat…'}
+                maxLength={4000}
+                disabled={!connected}
+                aria-label="Message"
+              />
+              <button type="submit" className="btn btn-primary" disabled={!connected || !draft.trim()}>
+                Send
+              </button>
+            </form>
           </div>
 
-          {showJump && (
-            <button className="jump-button" onClick={() => scrollToBottom(true)}>
-              ↓ New messages
-            </button>
-          )}
+          <aside className="online-panel" aria-label="Online users">
+            <div className="online-head">
+              <h2>Online</h2>
+              <span className="online-count">{onlineUsers.length}</span>
+            </div>
 
-          <form className="composer" onSubmit={sendMessage}>
-            <input
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder={connected ? `Message #${room.name}` : 'Connecting to chat…'}
-              maxLength={4000}
-              disabled={!connected}
-              aria-label="Message"
-            />
-            <button type="submit" className="btn btn-primary" disabled={!connected || !draft.trim()}>
-              Send
-            </button>
-          </form>
-        </>
+            {onlineUsers.length === 0 ? (
+              <p className="online-empty">{connected ? 'No one online.' : 'Connecting…'}</p>
+            ) : (
+              <ul className="online-list">
+                {onlineUsers.map((onlineUser) => (
+                  <li key={onlineUser.id}>
+                    <span className="online-avatar" aria-hidden="true">
+                      {onlineUser.username.slice(0, 1).toUpperCase()}
+                    </span>
+                    <span className="online-name">
+                      {onlineUser.username}
+                      {onlineUser.id === user.id && <span className="you-tag">you</span>}
+                    </span>
+                    <span className="online-dot" aria-hidden="true" />
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <p className="online-note">Updates live as people connect and disconnect.</p>
+          </aside>
+        </div>
       )}
     </div>
   );

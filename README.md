@@ -34,7 +34,7 @@ studyrooms/
 - [x] Phase 4 - WebSocket live messaging
 - [x] Phase 5 - Message history
 - [x] Phase 6 - React frontend
-- [ ] Phase 7 - Presence, typing, files
+- [x] Phase 7 - Presence, typing, files
 - [ ] Phase 8 - Docker + tests + docs
 - [ ] Phase 9 - Bonus features
 
@@ -94,6 +94,8 @@ and `flyway_schema_history`.
 
 - Health + DB check: http://localhost:8083/actuator/health
 - WebSocket demo page: http://localhost:8083/ws-test.html
+- Shared files are written to `backend/uploads/` in local development
+  (PDF, PNG or JPG, maximum 5 MB). Docker uses a named volume instead.
 - List tables:
   ```powershell
   docker exec studyrooms-postgres psql -U studyrooms -d studyrooms -c "\dt"

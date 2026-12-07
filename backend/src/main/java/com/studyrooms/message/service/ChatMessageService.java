@@ -1,9 +1,14 @@
 package com.studyrooms.message.service;
 
+import com.studyrooms.common.exception.BadRequestException;
 import com.studyrooms.common.exception.NotFoundException;
+import com.studyrooms.file.FileStorageService;
+import com.studyrooms.file.StoredFile;
 import com.studyrooms.message.dto.ChatMessageResponse;
+import com.studyrooms.message.dto.FileAttachment;
 import com.studyrooms.message.dto.MessageHistoryResponse;
 import com.studyrooms.message.entity.Message;
+import com.studyrooms.message.entity.MessageType;
 import com.studyrooms.message.event.MessageCreatedEvent;
 import com.studyrooms.message.repository.MessageRepository;
 import com.studyrooms.room.repository.RoomMemberRepository;
@@ -18,14 +23,17 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
 /**
- * Chat use cases: save + broadcast a new message, and read history.
- * Persistence happens before any subscriber sees the message.
+ * Chat use cases: save + broadcast text/file messages, and read history.
+ * Persistence happens before any subscriber sees a message.
  */
 @Service
 @RequiredArgsConstructor
@@ -37,9 +45,10 @@ public class ChatMessageService {
     private final RoomRepository roomRepository;
     private final RoomMemberRepository roomMemberRepository;
     private final UserRepository userRepository;
+    private final FileStorageService fileStorageService;
     private final ApplicationEventPublisher eventPublisher;
 
-    /** Saves the message, then publishes an event that broadcasts it after commit. */
+    /** Saves a text message, then publishes an event that broadcasts it after commit. */
     @Transactional
     public ChatMessageResponse sendMessage(Long roomId, AuthenticatedUser sender, String content) {
         // Defense in depth: the STOMP interceptor already checked membership.
@@ -59,9 +68,57 @@ public class ChatMessageService {
                 .room(roomRepository.getReferenceById(roomId))     // FK only, no extra SELECT
                 .sender(userRepository.getReferenceById(sender.id()))
                 .content(text)
+                .type(MessageType.TEXT)
                 .build();
 
         messageRepository.saveAndFlush(message);   // assigns id + createdAt
+
+        ChatMessageResponse dto = toDto(message);
+        eventPublisher.publishEvent(new MessageCreatedEvent(dto));
+        return dto;
+    }
+
+    /**
+     * Stores the file on disk and saves a FILE message. If the transaction rolls
+     * back, the orphaned file is deleted again.
+     */
+    @Transactional
+    public ChatMessageResponse sendFileMessage(Long roomId, String username, MultipartFile file, String caption) {
+        User sender = userRepository.findByUsername(username)
+                .orElseThrow(() -> new NotFoundException("User not found: " + username));
+
+        if (!roomMemberRepository.existsByRoom_IdAndUser_Id(roomId, sender.getId())) {
+            throw new AccessDeniedException("You must join this room before you can share files");
+        }
+
+        String text = caption == null ? "" : caption.trim();
+        if (text.length() > 4000) {
+            throw new BadRequestException("Caption must be at most 4000 characters");
+        }
+
+        StoredFile stored = fileStorageService.store(file);
+
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status != TransactionSynchronization.STATUS_COMMITTED) {
+                    fileStorageService.delete(stored.storedName());
+                }
+            }
+        });
+
+        Message message = Message.builder()
+                .room(roomRepository.getReferenceById(roomId))
+                .sender(sender)
+                .content(text)
+                .type(MessageType.FILE)
+                .fileName(stored.originalName())
+                .fileStoredName(stored.storedName())
+                .fileSize(stored.size())
+                .fileContentType(stored.contentType())
+                .build();
+
+        messageRepository.saveAndFlush(message);
 
         ChatMessageResponse dto = toDto(message);
         eventPublisher.publishEvent(new MessageCreatedEvent(dto));
@@ -107,11 +164,22 @@ public class ChatMessageService {
     }
 
     private ChatMessageResponse toDto(Message message) {
+        FileAttachment attachment = null;
+        if (message.getType() == MessageType.FILE && message.getFileStoredName() != null) {
+            attachment = new FileAttachment(
+                    message.getFileName(),
+                    message.getFileSize() == null ? 0 : message.getFileSize(),
+                    message.getFileContentType(),
+                    "/api/rooms/" + message.getRoom().getId() + "/files/" + message.getId());
+        }
+
         return new ChatMessageResponse(
                 message.getId(),
                 message.getRoom().getId(),
                 new UserSummary(message.getSender().getId(), message.getSender().getUsername()),
                 message.getContent(),
-                message.getCreatedAt());
+                message.getCreatedAt(),
+                message.getType(),
+                attachment);
     }
 }
