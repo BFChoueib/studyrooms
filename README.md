@@ -32,7 +32,7 @@ studyrooms/
 - [x] Phase 2 - Authentication
 - [x] Phase 3 - Rooms REST API
 - [x] Phase 4 - WebSocket live messaging
-- [ ] Phase 5 - Message history
+- [x] Phase 5 - Message history
 - [ ] Phase 6 - React frontend
 - [ ] Phase 7 - Presence, typing, files
 - [ ] Phase 8 - Docker + tests + docs
