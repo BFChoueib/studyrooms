@@ -1,0 +1,38 @@
+# ===== Secrets =====
+.env
+.env.local
+.env.*.local
+
+# ===== Java / Maven (backend) =====
+backend/target/
+*.class
+*.jar
+*.war
+*.log
+hs_err_pid*
+.mvn/timing.properties
+
+# ===== Node / Vite (frontend) =====
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+yarn-error.log*
+
+# ===== Runtime data (uploads are stored in a Docker volume in prod) =====
+backend/uploads/
+uploads/
+
+# ===== IDE / OS =====
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+.DS_Store
+Thumbs.db
+
+# ===== Test / coverage =====
+backend/target/surefire-reports/
+coverage/
