@@ -1,0 +1,59 @@
+# ============================================================
+# StudyRooms backend configuration
+# Every sensitive value comes from environment variables.
+# For local development they are read from the project-root .env
+# file through the two optional imports below (no extra library).
+# ============================================================
+spring:
+  application:
+    name: studyrooms
+
+  config:
+    import:
+      - optional:file:../.env[.properties]   # when running from backend/
+      - optional:file:.env[.properties]      # when running from the repo root
+
+  datasource:
+    # 5433 on the host because 5432 is used by another project on this machine.
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/studyrooms}
+    username: ${SPRING_DATASOURCE_USERNAME:studyrooms}
+    # No default on purpose: the app must fail fast if the password is missing.
+    password: ${SPRING_DATASOURCE_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+
+  jpa:
+    open-in-view: false            # do not keep a DB session open during rendering
+    hibernate:
+      ddl-auto: validate           # Flyway owns the schema; Hibernate only verifies it
+    properties:
+      hibernate:
+        format_sql: true
+        jdbc:
+          time_zone: UTC
+    show-sql: false
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+  servlet:
+    multipart:
+      max-file-size: 5MB           # file sharing limit (Phase 7)
+      max-request-size: 6MB
+
+server:
+  port: ${SERVER_PORT:8083}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always         # expose the DB check result (dev-friendly)
+
+logging:
+  level:
+    org.hibernate.SQL: info

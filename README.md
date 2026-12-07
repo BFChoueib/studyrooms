@@ -28,7 +28,7 @@ studyrooms/
 ## Status
 
 - [x] Phase 0 - Project skeleton
-- [ ] Phase 1 - Backend base + database schema
+- [x] Phase 1 - Backend base + database schema
 - [ ] Phase 2 - Authentication
 - [ ] Phase 3 - Rooms REST API
 - [ ] Phase 4 - WebSocket live messaging
@@ -38,6 +38,75 @@ studyrooms/
 - [ ] Phase 8 - Docker + tests + docs
 - [ ] Phase 9 - Bonus features
 
+## Local development (Phase 1 and later)
+
+### Ports
+
+| Service | Local address |
+| ------- | ------------- |
+| Frontend | http://localhost:3000 |
+| Backend | http://localhost:8083 |
+| PostgreSQL | localhost:5433 |
+
+Ports 5432 and 8080 are already used by another project on this machine, so
+StudyRooms uses 5433 for PostgreSQL and 8083 for the backend.
+
+### 1. Create your local environment file
+
+The real `.env` is git-ignored. Create it once from the example:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Then edit `.env` and set a strong `POSTGRES_PASSWORD` and a long random
+`JWT_SECRET` (at least 32 characters). You can generate a secret with:
+
+```powershell
+$rng = New-Object System.Security.Cryptography.RNGCryptoServiceProvider
+$b = New-Object byte[] 32; $rng.GetBytes($b)
+(($b | ForEach-Object { $_.ToString('x2') }) -join '')
+```
+
+The backend reads `.env` automatically at startup (`spring.config.import` in
+`application.yml`), so no extra tooling is needed.
+
+### 2. Start PostgreSQL only
+
+```powershell
+docker compose up -d postgres
+docker compose ps
+```
+
+Wait until the status is `healthy`.
+
+### 3. Run the backend
+
+```powershell
+cd backend
+mvn spring-boot:run
+```
+
+On the first start Flyway creates `users`, `rooms`, `room_members`, `messages`
+and `flyway_schema_history`.
+
+### 4. Verify
+
+- Health + DB check: http://localhost:8083/actuator/health
+- List tables:
+  ```powershell
+  docker exec studyrooms-postgres psql -U studyrooms -d studyrooms -c "\dt"
+  ```
+
+### Useful commands
+
+```powershell
+docker compose stop postgres      # stop the database, keep the data
+docker compose down               # remove containers, keep the named volume
+docker compose down -v            # remove containers AND delete all data
+```
+
 ## Getting started
 
-Setup instructions will be added in Phase 8 (and incrementally in each phase's summary).
+The full setup (Docker-based, one command) is documented in Phase 8.
+Until then, follow the local development steps above.

@@ -1,0 +1,30 @@
+name: studyrooms
+
+# Phase 1 only starts PostgreSQL. The backend and frontend services
+# are added in later phases (Dockerization happens in Phase 8).
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: studyrooms-postgres
+    restart: unless-stopped
+    environment:
+      # Values come from the .env file in this folder (never committed).
+      POSTGRES_DB: ${POSTGRES_DB:-studyrooms}
+      POSTGRES_USER: ${POSTGRES_USER:-studyrooms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (copy .env.example)}
+    ports:
+      # Host port 5432 is already used by another project on this machine,
+      # so StudyRooms uses 5433 on the host. Inside the container it is 5432.
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-studyrooms} -d ${POSTGRES_DB:-studyrooms}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  # Named volume: data survives `docker compose down` and container restarts.
+  postgres_data:
