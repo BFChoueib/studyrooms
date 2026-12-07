@@ -19,6 +19,10 @@ packaged with Docker Compose.
 - **Typing indicator** — “sara is typing…” with throttling and automatic expiry.
 - **File sharing** — PDF, PNG and JPG up to 5 MB; stored in a Docker volume, delivered as
   authenticated download links.
+- **Direct messages** — private 1:1 conversations implemented as two-member rooms, so they
+  reuse history, typing, presence and file sharing with the same security checks.
+- **Unread counters** — per-room badges backed by a persisted read cursor.
+- **Dark mode** — light/dark themes with a toggle, saved in the browser.
 - **Security** — JWT is validated on STOMP CONNECT; subscriptions and sends are rejected
   unless the user is a member of the room.
 - **Clean errors** — one JSON error shape for 400/401/403/404/409/413/500.
@@ -32,6 +36,10 @@ packaged with Docker Compose.
 **Live chat with presence, typing indicator and file sharing:**
 
 ![Chat](docs/screenshots/chat.jpg)
+
+| Direct messages | Dark mode |
+|---|---|
+| ![Direct messages](docs/screenshots/direct.jpg) | ![Dark mode](docs/screenshots/chat-dark.jpg) |
 
 ## Architecture
 
@@ -182,14 +190,15 @@ Docker must be running: the WebSocket integration test uses **Testcontainers** t
 real `postgres:16-alpine`. Expected result:
 
 ```
-Tests run: 14, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 18, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
 What is covered:
 
 - `AuthServiceTest` — normalization, BCrypt hashing, duplicate usernames, bad credentials.
-- `RoomServiceTest` — creator auto-membership, idempotent join, leaving without membership.
+- `RoomServiceTest` — creator auto-membership, idempotent join, leaving without membership,
+  unread counts, zero-unread start on join, DM creation and self-DM rejection.
 - `ChatMessageServiceTest` — membership enforcement, trimming, persistence event.
 - `JwtServiceTest` — signing/verification, tampering, short-secret failure.
 - `ChatWebSocketIntegrationTest` — registers two users, joins a room, connects over STOMP
@@ -206,7 +215,9 @@ Full request/response examples are in [docs/api.md](docs/api.md).
 | Area | Endpoints |
 |---|---|
 | Auth | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me` |
-| Rooms | `POST /api/rooms`, `GET /api/rooms`, `GET /api/rooms/mine`, `GET /api/rooms/{id}`, `POST /api/rooms/{id}/join`, `DELETE /api/rooms/{id}/leave`, `GET /api/rooms/{id}/members` |
+| Rooms | `POST /api/rooms`, `GET /api/rooms`, `GET /api/rooms/mine`, `GET /api/rooms/{id}`, `POST /api/rooms/{id}/join`, `DELETE /api/rooms/{id}/leave`, `GET /api/rooms/{id}/members`, `POST /api/rooms/{id}/read` |
+| Direct messages | `GET /api/dm`, `POST /api/dm/{username}` |
+| Users | `GET /api/users?q=...` |
 | Messages | `GET /api/rooms/{id}/messages?size=30&before=<id>` |
 | Files | `POST /api/rooms/{id}/files`, `GET /api/rooms/{id}/files/{messageId}` |
 
@@ -240,9 +251,9 @@ studyrooms/
 │       │   ├── config/      Spring Security configuration
 │       │   ├── file/        disk storage + authenticated downloads
 │       │   ├── message/     messages, history, typing, file messages
-│       │   ├── room/        rooms, memberships
+│       │   ├── room/        rooms, memberships, direct messages, unread state
 │       │   ├── security/    JWT service/filter, principals
-│       │   ├── user/        user entity, repository, DTOs
+│       │   ├── user/        user entity, search, DTOs
 │       │   └── websocket/   STOMP config, auth interceptor, presence
 │       ├── main/resources/
 │       │   ├── application.yml
@@ -255,8 +266,9 @@ studyrooms/
 │   └── src/
 │       ├── api/             Axios client + error helper
 │       ├── auth/            AuthContext
-│       ├── components/      Navbar, ProtectedRoute, AuthShell
+│       ├── components/      Navbar, ProtectedRoute, AuthShell, ThemeToggle
 │       ├── pages/           Login, Register, Rooms, Chat
+│       ├── theme.js         dark/light persistence
 │       └── styles.css
 ├── docs/
 │   ├── api.md
@@ -302,6 +314,15 @@ BFF, add rate limiting, malware scanning for uploads, and rotate secrets.
   and saving it with an object URL solves that without weakening the API.
 - **Testcontainers catches integration mistakes** that mocks never will — and Docker API
   compatibility matters: newer Docker versions require newer client libraries.
+- **Modelling DMs as private rooms** was the most valuable shortcut: history, presence,
+  typing, files and WebSocket authorization all worked without new code, and membership
+  checks kept conversations private.
+- **Unread counts should be a read cursor, not a counter.** Storing `last_read_message_id`
+  and computing unread on demand is resilient, and a single `greatest(existing, incoming)`
+  upsert stops delayed requests from moving the cursor backwards.
+- **Dark mode is a design-system test.** Moving colors into CSS variables and checking
+  specificity (my own message bubbles initially lost their accent background) exposed
+  assumptions that a light-only UI hides.
 
 ## Roadmap
 
@@ -314,7 +335,7 @@ BFF, add rate limiting, malware scanning for uploads, and rotate secrets.
 - [x] Phase 6 — React frontend
 - [x] Phase 7 — presence, typing, file sharing
 - [x] Phase 8 — Docker, docs, tests
-- [ ] Phase 9 (bonus) — private messages, unread counters, dark mode
+- [x] Phase 9 (bonus) — private messages, unread counters, dark mode
 
 ## Definition of done
 

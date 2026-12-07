@@ -1,12 +1,13 @@
 package com.studyrooms.room.dto;
 
+import com.studyrooms.room.entity.RoomType;
 import com.studyrooms.user.dto.UserSummary;
 
 import java.time.Instant;
 
 /**
  * Room data returned by the API.
- * memberCount and joined are computed for the calling user.
+ * memberCount, joined and unreadCount are computed for the calling user.
  */
 public record RoomResponse(
         Long id,
@@ -14,7 +15,9 @@ public record RoomResponse(
         String description,
         UserSummary createdBy,
         Instant createdAt,
+        RoomType type,
         long memberCount,
-        boolean joined
+        boolean joined,
+        long unreadCount
 ) {
 }

@@ -3,6 +3,8 @@ package com.studyrooms.room.entity;
 import com.studyrooms.user.entity.User;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -39,6 +41,16 @@ public class Room {
 
     @Column(length = 500)
     private String description;
+
+    /** PUBLIC study room or a DIRECT 1:1 conversation. */
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "room_type", nullable = false, length = 20)
+    private RoomType type = RoomType.PUBLIC;
+
+    /** "minUserId:maxUserId" for DIRECT rooms; null for public rooms. */
+    @Column(name = "direct_key", unique = true, length = 64)
+    private String directKey;
 
     /** The user who created the room. LAZY: loaded only when needed. */
     @ManyToOne(fetch = FetchType.LAZY, optional = false)

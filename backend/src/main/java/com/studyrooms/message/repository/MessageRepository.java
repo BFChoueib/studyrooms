@@ -6,9 +6,31 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 
 public interface MessageRepository extends JpaRepository<Message, Long> {
+
+    /** Highest message id in a room, used for read cursors and unread badges. */
+    @Query("select max(m.id) from Message m where m.room.id = :roomId")
+    Long findMaxIdByRoomId(@Param("roomId") Long roomId);
+
+    /**
+     * Unread messages per room for one user: messages newer than their read
+     * cursor, excluding messages they wrote themselves.
+     */
+    @Query("""
+            select m.room.id as roomId, count(m) as unreadCount
+            from Message m
+            where m.room.id in :roomIds
+              and m.sender.id <> :userId
+              and m.id > coalesce(
+                    (select rrs.lastReadMessageId from RoomReadState rrs
+                     where rrs.room.id = m.room.id and rrs.user.id = :userId), 0)
+            group by m.room.id
+            """)
+    List<RoomUnreadCount> countUnreadByRoomIds(@Param("roomIds") Collection<Long> roomIds,
+                                               @Param("userId") Long userId);
 
     /**
      * Newest messages of a room (first page).
@@ -36,4 +58,10 @@ public interface MessageRepository extends JpaRepository<Message, Long> {
     List<Message> findOlderThan(@Param("roomId") Long roomId,
                                 @Param("beforeId") Long beforeId,
                                 Pageable pageable);
+
+    interface RoomUnreadCount {
+        Long getRoomId();
+
+        Long getUnreadCount();
+    }
 }

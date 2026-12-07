@@ -67,4 +67,11 @@ public class RoomController {
     public List<RoomMemberResponse> members(@PathVariable Long roomId) {
         return roomService.listMembers(roomId);
     }
+
+    /** Marks the room as read up to the newest message (used by unread badges). */
+    @PostMapping("/{roomId}/read")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void markRead(@PathVariable Long roomId, Authentication authentication) {
+        roomService.markRoomRead(roomId, authentication.getName());
+    }
 }

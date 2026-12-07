@@ -81,6 +81,7 @@ normalized to lowercase.
 | POST | `/api/rooms/{roomId}/join` | Join (idempotent) |
 | DELETE | `/api/rooms/{roomId}/leave` | Leave (`204 No Content`) |
 | GET | `/api/rooms/{roomId}/members` | Members with join date |
+| POST | `/api/rooms/{roomId}/read` | Mark the room read up to the newest message (`204`) |
 
 **Create room**
 
@@ -97,12 +98,35 @@ normalized to lowercase.
   "description": "Exam prep",
   "createdBy": { "id": 1, "username": "sara" },
   "createdAt": "2026-12-07T09:05:00Z",
+  "type": "PUBLIC",
   "memberCount": 2,
-  "joined": true
+  "joined": true,
+  "unreadCount": 3
 }
 ```
 
-`joined` and `memberCount` are computed for the calling user.
+`type` is `PUBLIC` or `DIRECT`, and `joined` / `memberCount` / `unreadCount`
+are computed for the calling user. `unreadCount` counts messages from other
+users newer than the caller's read cursor.
+
+## Direct messages
+
+Direct messages are private two-member rooms. They reuse history, typing,
+presence and file sharing, and are protected by the same membership checks.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/dm` | Conversations of the caller (newest first) |
+| POST | `/api/dm/{username}` | Find or create the 1:1 conversation (idempotent) |
+
+Direct rooms never appear in `GET /api/rooms`, and only participants can read
+their history, subscribe to their topic or download their files.
+
+## User search
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/users?q=om` | Search usernames (minimum 2 characters, max 10 results, excludes yourself) |
 
 ## Messages
 
@@ -229,7 +253,8 @@ Invalid/missing tokens receive an ERROR frame and no session.
 | SEND | `/app/rooms/{id}/typing` | `{ "typing": true }` |
 
 Non-members cannot subscribe to room topics nor send to room destinations; the
-server rejects with an ERROR frame.
+server rejects with an ERROR frame. Direct message rooms use the exact same
+topics and destinations, with only two members.
 
 ### Presence semantics
 
@@ -242,3 +267,12 @@ server rejects with an ERROR frame.
 - Ephemeral; nothing is persisted.
 - Clients throttle events; the React client sends `false` after 2.5 s of inactivity
   and clears stale indicators after ~4.5 s.
+
+### Unread semantics
+
+- Every room has a `room_read_states` row per user holding the last read message id.
+- `POST /api/rooms/{id}/read` moves the cursor forward to the newest message (it never
+  moves backwards).
+- Unread counts exclude the user's own messages and reset when a member joins a room
+  with existing history.
+- Direct messages use the same unread mechanism.

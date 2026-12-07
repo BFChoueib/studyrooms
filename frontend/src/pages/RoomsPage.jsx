@@ -6,6 +6,12 @@ function formatDate(iso) {
   return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+const ENDPOINTS = {
+  all: '/api/rooms',
+  mine: '/api/rooms/mine',
+  direct: '/api/dm'
+};
+
 export default function RoomsPage() {
   const navigate = useNavigate();
 
@@ -18,11 +24,16 @@ export default function RoomsPage() {
   const [creating, setCreating] = useState(false);
   const [busyRoomId, setBusyRoomId] = useState(null);
 
+  const [dmSearchOpen, setDmSearchOpen] = useState(false);
+  const [userQuery, setUserQuery] = useState('');
+  const [userResults, setUserResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+
   const loadRooms = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const { data } = await api.get(tab === 'mine' ? '/api/rooms/mine' : '/api/rooms');
+      const { data } = await api.get(ENDPOINTS[tab]);
       setRooms(data);
     } catch (err) {
       setError(apiErrorMessage(err, 'Could not load rooms'));
@@ -34,6 +45,44 @@ export default function RoomsPage() {
   useEffect(() => {
     loadRooms();
   }, [loadRooms]);
+
+  // Debounced username search for starting a direct message.
+  useEffect(() => {
+    if (!dmSearchOpen) return undefined;
+
+    const query = userQuery.trim();
+    if (query.length < 2) {
+      setUserResults([]);
+      setSearching(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const { data } = await api.get('/api/users', { params: { q: query } });
+        if (!cancelled) setUserResults(data);
+      } catch (err) {
+        if (!cancelled) setError(apiErrorMessage(err, 'Could not search users'));
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [userQuery, dmSearchOpen]);
+
+  function switchTab(next) {
+    setTab(next);
+    setShowForm(false);
+    if (next !== 'direct') setDmSearchOpen(false);
+    setUserQuery('');
+    setUserResults([]);
+  }
 
   async function createRoom(event) {
     event.preventDefault();
@@ -81,17 +130,36 @@ export default function RoomsPage() {
     }
   }
 
+  async function startDirectMessage(username) {
+    setError('');
+    setBusyRoomId(username);
+    try {
+      const { data } = await api.post(`/api/dm/${encodeURIComponent(username)}`);
+      navigate(`/rooms/${data.id}`);
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Could not start the conversation'));
+    } finally {
+      setBusyRoomId(null);
+    }
+  }
+
   return (
     <div className="rooms-page">
       <section className="rooms-hero">
         <div>
           <span className="eyebrow">Study together, live</span>
           <h1>Find your study group</h1>
-          <p>Create a room for a subject or join an existing one and start chatting.</p>
+          <p>Create a room for a subject, join an existing one, or message a classmate directly.</p>
         </div>
-        <button className="btn btn-primary" onClick={() => setShowForm((value) => !value)}>
-          {showForm ? 'Close' : '+ New room'}
-        </button>
+        {tab === 'direct' ? (
+          <button className="btn btn-primary" onClick={() => setDmSearchOpen((value) => !value)}>
+            {dmSearchOpen ? 'Close' : '+ New message'}
+          </button>
+        ) : (
+          <button className="btn btn-primary" onClick={() => setShowForm((value) => !value)}>
+            {showForm ? 'Close' : '+ New room'}
+          </button>
+        )}
       </section>
 
       {showForm && (
@@ -128,6 +196,41 @@ export default function RoomsPage() {
         </form>
       )}
 
+      {dmSearchOpen && tab === 'direct' && (
+        <div className="card dm-search">
+          <h2>New direct message</h2>
+          <p className="muted">Search a classmate by username to open a private conversation.</p>
+          <label htmlFor="dm-search-input">Username</label>
+          <input
+            id="dm-search-input"
+            value={userQuery}
+            onChange={(e) => setUserQuery(e.target.value)}
+            placeholder="Type at least 2 characters"
+            autoFocus
+          />
+
+          <div className="dm-results">
+            {searching && <span className="muted">Searching…</span>}
+            {!searching && userQuery.trim().length >= 2 && userResults.length === 0 && (
+              <span className="muted">No users found.</span>
+            )}
+            {userResults.map((user) => (
+              <button
+                key={user.id}
+                type="button"
+                className="dm-result"
+                onClick={() => startDirectMessage(user.username)}
+                disabled={busyRoomId === user.username}
+              >
+                <span className="online-avatar">{user.username.slice(0, 1).toUpperCase()}</span>
+                <span>@{user.username}</span>
+                <span className="dm-open">Message →</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {error && <div className="alert alert-error" role="alert">{error}</div>}
 
       <div className="tabs" role="tablist" aria-label="Room lists">
@@ -135,7 +238,7 @@ export default function RoomsPage() {
           role="tab"
           aria-selected={tab === 'all'}
           className={tab === 'all' ? 'tab active' : 'tab'}
-          onClick={() => setTab('all')}
+          onClick={() => switchTab('all')}
         >
           All rooms
         </button>
@@ -143,11 +246,19 @@ export default function RoomsPage() {
           role="tab"
           aria-selected={tab === 'mine'}
           className={tab === 'mine' ? 'tab active' : 'tab'}
-          onClick={() => setTab('mine')}
+          onClick={() => switchTab('mine')}
         >
           My rooms
         </button>
-        <span className="tab-count">{loading ? '…' : `${rooms.length} room${rooms.length === 1 ? '' : 's'}`}</span>
+        <button
+          role="tab"
+          aria-selected={tab === 'direct'}
+          className={tab === 'direct' ? 'tab active' : 'tab'}
+          onClick={() => switchTab('direct')}
+        >
+          Direct messages
+        </button>
+        <span className="tab-count">{loading ? '…' : `${rooms.length} item${rooms.length === 1 ? '' : 's'}`}</span>
       </div>
 
       {loading ? (
@@ -156,14 +267,21 @@ export default function RoomsPage() {
         </div>
       ) : rooms.length === 0 ? (
         <div className="empty-state">
-          <h3>{tab === 'mine' ? 'You have not joined any room yet' : 'No rooms yet'}</h3>
+          <h3>
+            {tab === 'mine' && 'You have not joined any room yet'}
+            {tab === 'direct' && 'No direct conversations yet'}
+            {tab === 'all' && 'No rooms yet'}
+          </h3>
           <p>
-            {tab === 'mine'
-              ? 'Browse all rooms and join one, or create your own.'
-              : 'Be the first to create a study room.'}
+            {tab === 'mine' && 'Browse all rooms and join one, or create your own.'}
+            {tab === 'direct' && 'Start a private conversation with a classmate.'}
+            {tab === 'all' && 'Be the first to create a study room.'}
           </p>
           {tab === 'mine' && (
-            <button className="btn btn-primary" onClick={() => setTab('all')}>Browse all rooms</button>
+            <button className="btn btn-primary" onClick={() => switchTab('all')}>Browse all rooms</button>
+          )}
+          {tab === 'direct' && (
+            <button className="btn btn-primary" onClick={() => setDmSearchOpen(true)}>Start a conversation</button>
           )}
         </div>
       ) : (
@@ -171,12 +289,25 @@ export default function RoomsPage() {
           {rooms.map((room) => (
             <article className="room-card" key={room.id}>
               <div className="room-card-top">
-                <span className={room.joined ? 'badge badge-joined' : 'badge'}>
-                  {room.joined ? 'Joined' : 'Open'}
+                <span
+                  className={
+                    room.type === 'DIRECT'
+                      ? 'badge badge-direct'
+                      : room.joined ? 'badge badge-joined' : 'badge'
+                  }
+                >
+                  {room.type === 'DIRECT' ? 'Direct' : room.joined ? 'Joined' : 'Open'}
                 </span>
-                <span className="muted">
-                  {room.memberCount} member{room.memberCount === 1 ? '' : 's'}
-                </span>
+                <div className="room-card-indicators">
+                  {room.unreadCount > 0 && (
+                    <span className="unread-badge" title={`${room.unreadCount} unread message(s)`}>
+                      {room.unreadCount > 99 ? '99+' : room.unreadCount}
+                    </span>
+                  )}
+                  <span className="muted">
+                    {room.memberCount} member{room.memberCount === 1 ? '' : 's'}
+                  </span>
+                </div>
               </div>
 
               <h3>{room.name}</h3>

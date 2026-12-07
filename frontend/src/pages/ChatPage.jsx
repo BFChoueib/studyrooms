@@ -105,9 +105,19 @@ export default function ChatPage() {
   const scrollRef = useRef(null);
   const fileInputRef = useRef(null);
   const typingTimeoutRef = useRef(null);
+  const readTimerRef = useRef(null);
   const lastTypingSentRef = useRef(0);
   const atBottomRef = useRef(true);
   const initialScrollRef = useRef(false);
+
+  const scheduleRead = useCallback(() => {
+    clearTimeout(readTimerRef.current);
+    readTimerRef.current = setTimeout(() => {
+      api.post(`/api/rooms/${roomId}/read`).catch(() => {
+        // A failed read receipt must never interrupt the chat.
+      });
+    }, 700);
+  }, [roomId]);
 
   const scrollToBottom = useCallback((smooth = false) => {
     const el = scrollRef.current;
@@ -163,6 +173,7 @@ export default function ChatPage() {
         setHasMore(data.hasMore);
         setNextCursor(data.nextCursor);
         initialScrollRef.current = true;
+        scheduleRead();
       })
       .catch((err) => {
         if (!cancelled) setError(apiErrorMessage(err, 'Could not load message history'));
@@ -172,7 +183,7 @@ export default function ChatPage() {
       });
 
     return () => { cancelled = true; };
-  }, [room?.joined, roomId]);
+  }, [room?.joined, roomId, scheduleRead]);
 
   // 3) Scroll to the newest message after the first history load.
   useEffect(() => {
@@ -229,6 +240,8 @@ export default function ChatPage() {
 
           setMessages((prev) => mergeMessages(prev, [incoming]));
 
+          if (document.visibilityState === 'visible') scheduleRead();
+
           if (mine || atBottomRef.current) {
             requestAnimationFrame(() => scrollToBottom(true));
           } else {
@@ -254,10 +267,11 @@ export default function ChatPage() {
     return () => {
       disposed = true;
       clearTimeout(typingTimeoutRef.current);
+      clearTimeout(readTimerRef.current);
       clientRef.current = null;
       client.deactivate();
     };
-  }, [room?.joined, roomId, token, user?.id, user?.username, scrollToBottom]);
+  }, [room?.joined, roomId, token, user?.id, user?.username, scrollToBottom, scheduleRead]);
 
   // 5) Expire stale typing flags if a "typing: false" event never arrives.
   useEffect(() => {

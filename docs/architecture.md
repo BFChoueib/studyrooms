@@ -106,6 +106,8 @@ erDiagram
     rooms ||--o{ room_members : has
     users ||--o{ messages : sends
     rooms ||--o{ messages : contains
+    users ||--o{ room_read_states : reads
+    rooms ||--o{ room_read_states : tracks
 
     users {
         bigint id PK
@@ -118,6 +120,8 @@ erDiagram
         bigint id PK
         varchar name
         varchar description
+        varchar room_type
+        varchar direct_key UK
         bigint created_by FK
         timestamptz created_at
     }
@@ -126,6 +130,13 @@ erDiagram
         bigint room_id FK
         bigint user_id FK
         timestamptz joined_at
+    }
+    room_read_states {
+        bigint id PK
+        bigint room_id FK
+        bigint user_id FK
+        bigint last_read_message_id
+        timestamptz updated_at
     }
     messages {
         bigint id PK
@@ -143,7 +154,22 @@ erDiagram
 
 Indexes: `messages (room_id, created_at DESC, id DESC)` and
 `room_members (user_id)`. A unique constraint on `(room_id, user_id)` prevents
-duplicate joins.
+duplicate joins. `direct_key` ("minUserId:maxUserId") is unique, so a pair of users
+can only have one DM room.
+
+## Direct messages and unread counts
+
+- A **direct message is a private room** with `room_type = DIRECT` and exactly two
+  members. It reuses the chat topic, WebSocket authorization, history, presence, typing
+  and file sharing without duplicating any of that logic.
+- `direct_key = minUserId:maxUserId` makes `POST /api/dm/{username}` idempotent.
+- Direct rooms are hidden from the public room list and from non-participants.
+- `room_read_states.last_read_message_id` stores how far each user has read.
+  Unread = messages newer than the cursor, excluding the user's own messages.
+- Marking read uses a single upsert with `greatest(existing, incoming)` so a delayed
+  request can never move the cursor backwards.
+- Joining a room with existing history sets the cursor to the latest message, so new
+  members start at zero unread.
 
 ## Presence and typing
 
